@@ -1,0 +1,73 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function profilePath() { return /databases/$(database)/documents/users/$(request.auth.uid); }
+    function hasProfile() { return signedIn() && exists(profilePath()); }
+    function me() { return get(profilePath()).data; }
+    function isAdmin() { return hasProfile() && me().role == 'admin'; }
+    function isTeacher() { return hasProfile() && me().role == 'teacher'; }
+    function myClass(c) { return isTeacher() && (c in me().classes); }
+    function setupDone() { return exists(/databases/$(database)/documents/meta/setup); }
+    function inSetupBatch() { return signedIn() && !setupDone() && existsAfter(/databases/$(database)/documents/meta/setup); }
+
+    // প্রথম এডমিন সেটআপ: একবারই হবে, তারপর বন্ধ
+    match /meta/{id} {
+      allow get: if true;
+      allow create: if id == 'setup' && signedIn() && !setupDone()
+                    && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
+                    && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // মোবাইল নম্বর -> লগইন ইমেইল (শুধু নির্দিষ্ট নম্বর জানলে পাওয়া যায়, তালিকা দেখা যায় না)
+    match /loginIndex/{phone} {
+      allow get: if true;
+      allow create, update, delete: if isAdmin() || inSetupBatch();
+    }
+
+    match /users/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+                    || (signedIn() && request.auth.uid == uid && request.resource.data.role == 'admin' && inSetupBatch());
+      allow update, delete: if isAdmin();
+    }
+
+    match /settings/{id} {
+      allow read: if hasProfile();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin()
+                    || (isTeacher() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['customUnions']));
+    }
+
+    match /students/{id} {
+      allow read: if isAdmin() || myClass(resource.data.className);
+      allow create: if (isAdmin() || myClass(request.resource.data.className))
+                    && request.resource.data.code == id
+                    && request.resource.data.code.size() < 20;
+      // শিক্ষক শুধু নম্বর (exams), মন্তব্য (remarks) ও টাকা জমা (payments) বদলাতে পারবে
+      allow update: if isAdmin()
+                    || (myClass(resource.data.className) && myClass(request.resource.data.className)
+                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['exams', 'remarks', 'payments']));
+      allow delete: if isAdmin();
+    }
+
+    match /receipts/{id} {
+      allow read: if isAdmin() || myClass(resource.data.className);
+      allow create: if isAdmin() || myClass(request.resource.data.className);
+    }
+
+    // শিক্ষকের বেতনসহ সব তথ্য — শুধু এডমিন
+    match /teachers/{id} {
+      allow read, write: if isAdmin();
+    }
+
+    // ছাত্র কোড ও রশিদ নম্বরের কাউন্টার (সার্ভারে, যাতে নম্বর দ্বিগুণ না হয়)
+    match /counters/{id} {
+      allow read: if hasProfile();
+      allow create: if hasProfile() && request.resource.data.n == 1;
+      allow update: if hasProfile() && request.resource.data.n == resource.data.n + 1;
+    }
+  }
+}

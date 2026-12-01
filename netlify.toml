@@ -1,0 +1,15 @@
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
+  for = "/manifest.json"
+  [headers.values]
+    Content-Type = "application/manifest+json"
+
+# APK থেকে ব্রাউজারের অ্যাড্রেস বার লুকাতে PWABuilder-এর দেওয়া assetlinks.json এই ফোল্ডারে রাখুন
+[[redirects]]
+  from = "/.well-known/assetlinks.json"
+  to = "/assetlinks.json"
+  status = 200
